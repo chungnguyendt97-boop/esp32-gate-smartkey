@@ -1,0 +1,136 @@
+name: Build Mobile App (Android APK & iOS IPA)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "mobile_app/**"
+      - ".github/workflows/build-mobile.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      build_ios:
+        description: "Build iOS unsigned IPA (uses macOS runner quota)"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  build_android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile_app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Android scaffolding
+        run: flutter create --platforms=android --org com.gatelock --project-name gate_smartlock .
+
+      - name: Apply Biometric, BLE & Network settings
+        run: python3 scripts/configure_platforms.py
+
+      - name: Install dependencies & analyze
+        run: |
+          flutter pub get
+          flutter analyze
+
+      - name: Build Release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-gate-smartlock-android-apk
+          path: mobile_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  build_ios:
+    name: Build iOS Unsigned IPA
+    runs-on: macos-latest
+    if: (github.event_name == 'workflow_dispatch' && inputs.build_ios) || startsWith(github.ref, 'refs/tags/v')
+    defaults:
+      run:
+        working-directory: mobile_app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate iOS scaffolding
+        run: flutter create --platforms=ios --org com.gatelock --project-name gate_smartlock .
+
+      - name: Apply Face ID, BLE & Local Network Info.plist settings
+        run: python3 scripts/configure_platforms.py
+
+      - name: Install dependencies & analyze
+        run: |
+          flutter pub get
+          flutter analyze
+
+      - name: Build iOS App (unsigned)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/ios/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r esp32-gate-smartlock-unsigned.ipa Payload
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-gate-smartlock-ios-unsigned-ipa
+          path: mobile_app/build/ios/ipa/esp32-gate-smartlock-unsigned.ipa
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build_android, build_ios]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: esp32-gate-smartlock-android-apk
+          path: dist
+
+      - name: Download iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: esp32-gate-smartlock-ios-unsigned-ipa
+          path: dist
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/app-release.apk
+            dist/esp32-gate-smartlock-unsigned.ipa

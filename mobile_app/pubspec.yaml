@@ -1,0 +1,27 @@
+name: gate_smartlock
+description: Smartphone controller for ESP32 Gate Smartlock using Fingerprint/Face ID, BLE, Wi-Fi LAN, and MQTT.
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_blue_plus: ">=1.34.0 <2.0.0"
+  local_auth: ^2.3.0
+  http: ^1.2.2
+  mqtt_client: ^10.5.1
+  crypto: ^3.0.3
+  shared_preferences: ^2.3.2
+  flutter_secure_storage: ^9.2.2
+  permission_handler: ^11.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,740 @@
+import 'package:flutter/material.dart';
+import 'services/biometric_auth_service.dart';
+import 'services/gate_connection_service.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const GateSmartlockApp());
+}
+
+class GateSmartlockApp extends StatelessWidget {
+  const GateSmartlockApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'ESP32 Gate Smartlock',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF0B111E),
+        colorScheme: const ColorScheme.dark(
+          primary: Color(0xFF3B82F6),
+          secondary: Color(0xFF10B981),
+          surface: Color(0xFF131C2E),
+        ),
+        useMaterial3: true,
+      ),
+      home: const GateHomePage(),
+    );
+  }
+}
+
+class GateHomePage extends StatefulWidget {
+  const GateHomePage({super.key});
+
+  @override
+  State<GateHomePage> createState() => _GateHomePageState();
+}
+
+class _GateHomePageState extends State<GateHomePage> {
+  final GateConnectionService _gate = GateConnectionService();
+  final BiometricAuthService _bio = BiometricAuthService();
+
+  final TextEditingController _pinCtrl = TextEditingController();
+  final TextEditingController _newPinCtrl = TextEditingController();
+  final TextEditingController _holdSecCtrl = TextEditingController(text: '4');
+  final TextEditingController _lanHostCtrl = TextEditingController();
+  final TextEditingController _wifiSsidCtrl = TextEditingController();
+  final TextEditingController _wifiPassCtrl = TextEditingController();
+  final TextEditingController _mqttHostCtrl = TextEditingController();
+  final TextEditingController _mqttPortCtrl = TextEditingController(text: '1883');
+  final TextEditingController _mqttUserCtrl = TextEditingController();
+  final TextEditingController _mqttPassCtrl = TextEditingController();
+  final TextEditingController _mqttPrefixCtrl = TextEditingController();
+
+  int _tabIndex = 0;
+  String _bioCapability = 'Đang kiểm tra sinh trắc học...';
+  bool _bioReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _gate.addListener(_onGateChanged);
+    _initAll();
+  }
+
+  Future<void> _initAll() async {
+    await _gate.init();
+    _pinCtrl.text = _gate.pin;
+    _lanHostCtrl.text = _gate.lanHost;
+    _mqttHostCtrl.text = _gate.mqttHost;
+    _mqttPortCtrl.text = _gate.mqttPort.toString();
+    _mqttUserCtrl.text = _gate.mqttUser;
+    _mqttPassCtrl.text = _gate.mqttPass;
+    _mqttPrefixCtrl.text = _gate.mqttPrefix;
+
+    final ready = await _bio.isBiometricAvailable();
+    final desc = await _bio.describeCapabilities();
+    if (mounted) {
+      setState(() {
+        _bioReady = ready;
+        _bioCapability = desc;
+      });
+    }
+  }
+
+  void _onGateChanged() {
+    if (_gate.status.ipAddress.isNotEmpty && _lanHostCtrl.text == 'esp32-gate.local') {
+      _lanHostCtrl.text = _gate.status.ipAddress;
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _gate.removeListener(_onGateChanged);
+    _gate.dispose();
+    _pinCtrl.dispose();
+    _newPinCtrl.dispose();
+    _holdSecCtrl.dispose();
+    _lanHostCtrl.dispose();
+    _wifiSsidCtrl.dispose();
+    _wifiPassCtrl.dispose();
+    _mqttHostCtrl.dispose();
+    _mqttPortCtrl.dispose();
+    _mqttUserCtrl.dispose();
+    _mqttPassCtrl.dispose();
+    _mqttPrefixCtrl.dispose();
+    super.dispose();
+  }
+
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<bool> _verifyBiometric(String reason) async {
+    if (!_bioReady) {
+      _showSnack('Thiết bị chưa cài đặt Vân tay / Khuôn mặt.');
+      return false;
+    }
+    final ok = await _bio.authenticate(
+      reason: reason,
+      biometricOnly: _gate.biometricOnly,
+    );
+    if (!ok) {
+      _showSnack('Xác thực Vân tay / Khuôn mặt không thành công.');
+    }
+    return ok;
+  }
+
+  Future<void> _biometricUnlock() async {
+    if (!await _verifyBiometric('Xác thực Vân tay / Khuôn mặt để MỞ CỔNG')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+    await _gate.unlockPulse();
+  }
+
+  Future<void> _biometricHoldOpen() async {
+    if (!await _verifyBiometric('Xác thực để GIỮ MỞ CỔNG liên tục')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+    await _gate.holdOpen();
+  }
+
+  Future<void> _saveHoldSeconds() async {
+    final sec = int.tryParse(_holdSecCtrl.text.trim());
+    if (sec == null || sec < 1 || sec > 30) {
+      _showSnack('Thời gian giữ mở phải từ 1 đến 30 giây.');
+      return;
+    }
+    if (!await _verifyBiometric('Xác thực để lưu thời gian mở cổng')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+    await _gate.setHoldMs(sec * 1000);
+  }
+
+  Future<void> _changePin() async {
+    final newPin = _newPinCtrl.text.trim();
+    if (newPin.length < 4 || newPin.length > 16) {
+      _showSnack('Mã PIN mới phải từ 4 đến 16 ký tự.');
+      return;
+    }
+    if (!await _verifyBiometric('Xác thực để đổi mã PIN thiết bị')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+    final ok = await _gate.changePin(newPin);
+    if (ok) {
+      _pinCtrl.text = newPin;
+      _newPinCtrl.clear();
+      _showSnack('Đã cập nhật mã PIN mới.');
+    }
+  }
+
+  Future<void> _pushWifiConfig() async {
+    final ssid = _wifiSsidCtrl.text.trim();
+    final pass = _wifiPassCtrl.text;
+    if (ssid.isEmpty) {
+      _showSnack('Vui lòng nhập tên Wi-Fi (SSID).');
+      return;
+    }
+    if (!await _verifyBiometric('Xác thực để nạp cấu hình Wi-Fi xuống ESP32')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+    await _gate.pushWifiToEsp32(ssid, pass);
+  }
+
+  Future<void> _saveAndPushMqtt() async {
+    final host = _mqttHostCtrl.text.trim();
+    final port = int.tryParse(_mqttPortCtrl.text.trim()) ?? 1883;
+    final user = _mqttUserCtrl.text.trim();
+    final pass = _mqttPassCtrl.text;
+    final prefix = _mqttPrefixCtrl.text.trim();
+
+    await _gate.saveMqttSettings(
+      host: host,
+      port: port,
+      user: user,
+      pass: pass,
+      prefix: prefix,
+    );
+
+    if (host.isEmpty) {
+      _showSnack('Đã lưu cấu hình MQTT cục bộ (Host trống).');
+      return;
+    }
+
+    if (_gate.isReadyForCommands) {
+      if (!await _verifyBiometric('Xác thực để đẩy cấu hình MQTT xuống ESP32')) return;
+      await _gate.savePinLocal(_pinCtrl.text.trim());
+      await _gate.pushMqttToEsp32(
+        host: host,
+        port: port,
+        user: user,
+        pass: pass,
+        prefix: prefix.isEmpty ? 'motogate/esp32-gate' : prefix,
+      );
+    } else {
+      _showSnack('Đã lưu cấu hình MQTT trên điện thoại.');
+    }
+  }
+
+  Widget _card(Widget child) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF131C2E),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF22304A)),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: child,
+    );
+  }
+
+  Widget _stat(String label, String value) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0D1524),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFF22304A)),
+        ),
+        child: Column(
+          children: [
+            Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF8B9BB8))),
+            const SizedBox(height: 4),
+            Text(
+              value,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildControlTab() {
+    final st = _gate.status;
+    final unlocked = !st.locked;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'KÊNH KẾT NỐI',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF8B9BB8)),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<TransportMode>(
+                segments: const [
+                  ButtonSegment(value: TransportMode.ble, label: Text('BLE (Gần)'), icon: Icon(Icons.bluetooth)),
+                  ButtonSegment(value: TransportMode.wifiLan, label: Text('Wi-Fi LAN'), icon: Icon(Icons.wifi)),
+                  ButtonSegment(value: TransportMode.mqtt, label: Text('MQTT (Xa)'), icon: Icon(Icons.cloud)),
+                ],
+                selected: {_gate.mode},
+                onSelectionChanged: (s) => _gate.setMode(s.first),
+              ),
+              const SizedBox(height: 12),
+              if (_gate.mode == TransportMode.ble)
+                (!_gate.isBleConnected
+                    ? FilledButton.icon(
+                        onPressed: (_gate.isBleScanning || _gate.isBleConnecting)
+                            ? null
+                            : () => _gate.connectBle(),
+                        icon: const Icon(Icons.bluetooth_searching),
+                        label: Text(_gate.isBleScanning
+                            ? 'Đang quét BLE...'
+                            : (_gate.isBleConnecting ? 'Đang kết nối...' : 'Kết nối BLE tại cổng')),
+                      )
+                    : OutlinedButton.icon(
+                        onPressed: () => _gate.disconnectBle(),
+                        icon: const Icon(Icons.bluetooth_disabled),
+                        label: const Text('Ngắt kết nối BLE'),
+                      )),
+              if (_gate.mode == TransportMode.wifiLan)
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _lanHostCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'IP hoặc mDNS (vd: esp32-gate.local)',
+                          filled: true,
+                          fillColor: Color(0xFF0D1524),
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (v) => _gate.saveLanHost(v),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () async {
+                        await _gate.saveLanHost(_lanHostCtrl.text);
+                        await _gate.refreshLanStatus();
+                      },
+                      child: const Text('Kiểm tra'),
+                    ),
+                  ],
+                ),
+              if (_gate.mode == TransportMode.mqtt)
+                (!_gate.isMqttConnected
+                    ? FilledButton.icon(
+                        onPressed: _gate.isMqttConnecting ? null : () => _gate.connectMqtt(),
+                        icon: const Icon(Icons.cloud_done),
+                        label: Text(_gate.isMqttConnecting
+                            ? 'Đang kết nối MQTT...'
+                            : 'Kết nối MQTT Broker (Mở từ xa)'),
+                      )
+                    : OutlinedButton.icon(
+                        onPressed: () => _gate.disconnectMqtt(),
+                        icon: const Icon(Icons.cloud_off),
+                        label: const Text('Ngắt MQTT'),
+                      )),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _card(
+          Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Trạng thái cổng',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Sinh trắc học: $_bioCapability',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF8B9BB8)),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: unlocked ? const Color(0x2810B981) : const Color(0x28EF4444),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      st.latchOpen ? 'GIỮ MỞ' : (unlocked ? 'ĐÃ MỞ KHÓA' : 'ĐANG KHÓA'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: unlocked ? const Color(0xFF34D399) : const Color(0xFFF87171),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  _stat('Cảm biến cửa', st.doorOpen ? (st.alarmActive ? 'MỞ QUÁ LÂU!' : 'ĐANG MỞ') : 'ĐÃ ĐÓNG'),
+                  const SizedBox(width: 8),
+                  _stat('BLE', _gate.isBleConnected ? '${st.bleRssi} dBm' : 'Ngắt'),
+                  const SizedBox(width: 8),
+                  _stat('Wi-Fi / IP', st.wifiConnected ? (st.ipAddress.isEmpty ? 'Online' : st.ipAddress) : 'Offline'),
+                ],
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF10B981),
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                  ),
+                  onPressed: (_gate.isReadyForCommands && !_gate.isBusy) ? _biometricUnlock : null,
+                  icon: const Icon(Icons.fingerprint, size: 28),
+                  label: const Text(
+                    'MỞ CỔNG (VÂN TAY / KHUÔN MẶT)',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFEF4444),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: (_gate.isReadyForCommands && !_gate.isBusy)
+                          ? () async {
+                              await _gate.savePinLocal(_pinCtrl.text.trim());
+                              await _gate.lockNow();
+                            }
+                          : null,
+                      icon: const Icon(Icons.lock),
+                      label: const Text('Khóa ngay'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFF59E0B),
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: (_gate.isReadyForCommands && !_gate.isBusy) ? _biometricHoldOpen : null,
+                      icon: const Icon(Icons.lock_open),
+                      label: const Text('Giữ mở cổng'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: (_gate.isReadyForCommands && !_gate.isBusy)
+                      ? () async {
+                          await _gate.savePinLocal(_pinCtrl.text.trim());
+                          await _gate.auxChime();
+                        }
+                      : null,
+                  icon: const Icon(Icons.notifications_active),
+                  label: const Text('Bật đèn / Chuông cổng (Aux)'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'NHẬT KÝ SỰ KIỆN',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF8B9BB8)),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                constraints: const BoxConstraints(maxHeight: 160),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF070B14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF22304A)),
+                ),
+                child: SingleChildScrollView(
+                  child: Text(
+                    _gate.logs.join('\n'),
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: Color(0xFF93C5FD),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSettingsTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'SINH TRẮC HỌC & MÃ PIN BẢO MẬT',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF8B9BB8)),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Chỉ dùng Vân tay / Khuôn mặt'),
+                subtitle: const Text('Tắt nếu muốn cho phép nhập mật khẩu điện thoại khi tay ướt'),
+                value: _gate.biometricOnly,
+                onChanged: (v) => _gate.saveBiometricOnly(v),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _pinCtrl,
+                      obscureText: true,
+                      maxLength: 16,
+                      decoration: const InputDecoration(
+                        counterText: '',
+                        labelText: 'PIN hiện tại (mặc định 123456)',
+                        filled: true,
+                        fillColor: Color(0xFF0D1524),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _gate.isReadyForCommands
+                        ? () async {
+                            await _gate.savePinLocal(_pinCtrl.text.trim());
+                            await _gate.authPing();
+                          }
+                        : null,
+                    child: const Text('Thử PIN'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _newPinCtrl,
+                      obscureText: true,
+                      maxLength: 16,
+                      decoration: const InputDecoration(
+                        counterText: '',
+                        labelText: 'PIN mới (4–16 ký tự)',
+                        filled: true,
+                        fillColor: Color(0xFF0D1524),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _gate.isReadyForCommands ? _changePin : null,
+                    child: const Text('Đổi PIN'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _holdSecCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Thời gian nhả chốt mở (giây, 1–30s)',
+                        filled: true,
+                        fillColor: Color(0xFF0D1524),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _gate.isReadyForCommands ? _saveHoldSeconds : null,
+                    child: const Text('Lưu'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'CẤU HÌNH WI-FI CHO ESP32 (ĐẨY QUA BLE)',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF8B9BB8)),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _wifiSsidCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Tên Wi-Fi nhà (2.4GHz SSID)',
+                  filled: true,
+                  fillColor: Color(0xFF0D1524),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _wifiPassCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Mật khẩu Wi-Fi',
+                  filled: true,
+                  fillColor: Color(0xFF0D1524),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _gate.isReadyForCommands ? _pushWifiConfig : null,
+                  child: const Text('Lưu Wi-Fi xuống ESP32'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'CẤU HÌNH MQTT MỞ CỔNG TỪ XA',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF8B9BB8)),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: _mqttHostCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'MQTT Broker Host (vd: broker.hivemq.com)',
+                        filled: true,
+                        fillColor: Color(0xFF0D1524),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _mqttPortCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Port',
+                        filled: true,
+                        fillColor: Color(0xFF0D1524),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _mqttUserCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'MQTT Username (tùy chọn)',
+                        filled: true,
+                        fillColor: Color(0xFF0D1524),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _mqttPassCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'MQTT Password',
+                        filled: true,
+                        fillColor: Color(0xFF0D1524),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _mqttPrefixCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Topic Prefix (nên đặt chuỗi riêng tư)',
+                  filled: true,
+                  fillColor: Color(0xFF0D1524),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _saveAndPushMqtt,
+                  child: const Text('Lưu & Gửi MQTT xuống ESP32'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('ESP32 Gate Smartlock'),
+        backgroundColor: const Color(0xFF0B111E),
+      ),
+      body: SafeArea(
+        child: _tabIndex == 0 ? _buildControlTab() : _buildSettingsTab(),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.door_sliding), label: 'Điều khiển'),
+          NavigationDestination(icon: Icon(Icons.settings), label: 'Cài đặt'),
+        ],
+      ),
+    );
+  }
+}
