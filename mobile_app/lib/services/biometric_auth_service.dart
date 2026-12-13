@@ -35,6 +35,14 @@ class BiometricAuthService {
     }
   }
 
+  Future<bool?> hasEnrolledBiometrics() async {
+    try {
+      return (await _auth.getAvailableBiometrics()).isNotEmpty;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   Future<bool> authenticate({
     required String reason,
     bool biometricOnly = true,

@@ -130,7 +130,25 @@ class _GateHomePageState extends State<GateHomePage> {
   }
 
   Future<void> _updateBiometricPolicy(bool biometricOnly) async {
-    if (!await _verifyBiometric('Xác thực để thay đổi yêu cầu xác thực')) return;
+    if (!_bioReady) {
+      _showSnack('Thiết bị chưa cài đặt Vân tay / Khuôn mặt.');
+      return;
+    }
+
+    final enrolled = await _bio.hasEnrolledBiometrics();
+    if (enrolled == null) {
+      _showSnack('Không thể kiểm tra sinh trắc học.');
+      return;
+    }
+
+    final ok = await _bio.authenticate(
+      reason: 'Xác thực để thay đổi yêu cầu xác thực',
+      biometricOnly: !biometricOnly && enrolled,
+    );
+    if (!ok) {
+      _showSnack('Xác thực không thành công.');
+      return;
+    }
     await _gate.saveBiometricOnly(biometricOnly);
   }
 
