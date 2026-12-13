@@ -83,7 +83,9 @@ class GateConnectionService extends ChangeNotifier {
   static const _prefMqttHost = 'gate_mqtt_host';
   static const _prefMqttPort = 'gate_mqtt_port';
   static const _prefMqttUser = 'gate_mqtt_user';
+  // Legacy key retained only to migrate existing installs.
   static const _prefMqttPass = 'gate_mqtt_pass';
+  static const _secMqttPassKey = 'gate_mqtt_password';
   static const _prefMqttPrefix = 'gate_mqtt_prefix';
   static const _prefBioOnly = 'gate_bio_only';
 
@@ -161,11 +163,15 @@ class GateConnectionService extends ChangeNotifier {
   }
 
   Future<void> init() async {
+    String? secureMqttPass;
+    var secureStorageAvailable = false;
     try {
       final storedPin = await _secureStorage.read(key: _secPinKey);
       if (storedPin != null && storedPin.length >= 4) {
         _pin = storedPin;
       }
+      secureMqttPass = await _secureStorage.read(key: _secMqttPassKey);
+      secureStorageAvailable = true;
     } catch (_) {}
 
     final prefs = await SharedPreferences.getInstance();
@@ -173,7 +179,24 @@ class GateConnectionService extends ChangeNotifier {
     _mqttHost = prefs.getString(_prefMqttHost) ?? '';
     _mqttPort = prefs.getInt(_prefMqttPort) ?? 1883;
     _mqttUser = prefs.getString(_prefMqttUser) ?? '';
-    _mqttPass = prefs.getString(_prefMqttPass) ?? '';
+    final legacyMqttPass = prefs.getString(_prefMqttPass) ?? '';
+    if (secureStorageAvailable && secureMqttPass == null && legacyMqttPass.isNotEmpty) {
+      try {
+        await _secureStorage.write(key: _secMqttPassKey, value: legacyMqttPass);
+        secureMqttPass = legacyMqttPass;
+        await prefs.remove(_prefMqttPass);
+      } catch (_) {
+        // Keep the legacy value so a later launch can retry migration.
+      }
+    } else if (secureStorageAvailable && secureMqttPass != null) {
+      try {
+        await prefs.remove(_prefMqttPass);
+      } catch (_) {}
+    }
+    _mqttPass = secureStorageAvailable ? (secureMqttPass ?? '') : '';
+    if (legacyMqttPass.isNotEmpty && _mqttPass.isEmpty) {
+      _addLog('Không truy cập được mật khẩu MQTT an toàn; hãy nhập lại mật khẩu trong Cài đặt.');
+    }
     _mqttPrefix = prefs.getString(_prefMqttPrefix) ?? 'motogate/esp32-gate';
     _biometricOnly = prefs.getBool(_prefBioOnly) ?? true;
 
@@ -208,7 +231,7 @@ class GateConnectionService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> saveMqttSettings({
+  Future<bool> saveMqttSettings({
     required String host,
     required int port,
     required String user,
@@ -225,9 +248,20 @@ class GateConnectionService extends ChangeNotifier {
     await prefs.setString(_prefMqttHost, _mqttHost);
     await prefs.setInt(_prefMqttPort, _mqttPort);
     await prefs.setString(_prefMqttUser, _mqttUser);
-    await prefs.setString(_prefMqttPass, _mqttPass);
     await prefs.setString(_prefMqttPrefix, _mqttPrefix);
+    try {
+      if (_mqttPass.isEmpty) {
+        await _secureStorage.delete(key: _secMqttPassKey);
+      } else {
+        await _secureStorage.write(key: _secMqttPassKey, value: _mqttPass);
+      }
+      await prefs.remove(_prefMqttPass);
+    } catch (_) {
+      _addLog('Không lưu được mật khẩu MQTT vào vùng lưu trữ bảo mật của điện thoại.');
+      return false;
+    }
     notifyListeners();
+    return true;
   }
 
   void _addLog(String message) {

@@ -213,13 +213,17 @@ class _GateHomePageState extends State<GateHomePage> {
     if (!await _verifyBiometric('Xác thực để lưu cấu hình MQTT')) return;
     await _gate.savePinLocal(_pinCtrl.text.trim());
 
-    await _gate.saveMqttSettings(
+    final stored = await _gate.saveMqttSettings(
       host: host,
       port: port,
       user: user,
       pass: pass,
       prefix: prefix,
     );
+    if (!stored) {
+      _showSnack('Không lưu được mật khẩu MQTT an toàn trên điện thoại.');
+      return;
+    }
 
     if (host.isEmpty) {
       _showSnack('Đã lưu cấu hình MQTT cục bộ (Host trống).');
