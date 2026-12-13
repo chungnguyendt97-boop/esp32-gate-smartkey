@@ -271,6 +271,7 @@ def patch_android_manifest() -> None:
         '<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
         '<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />',
         '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+        '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
         '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />',
         '<uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />',
         '<uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />',
