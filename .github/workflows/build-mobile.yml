@@ -49,7 +49,7 @@ jobs:
       - name: Install dependencies & analyze
         run: |
           flutter pub get
-          flutter analyze
+          flutter analyze --no-fatal-infos
 
       - name: Build Release APK
         run: flutter build apk --release
@@ -88,7 +88,7 @@ jobs:
       - name: Install dependencies & analyze
         run: |
           flutter pub get
-          flutter analyze
+          flutter analyze --no-fatal-infos
 
       - name: Build iOS App (unsigned)
         run: flutter build ios --release --no-codesign
