@@ -31,6 +31,7 @@ Các cơ chế trên là lớp xác thực và bảo vệ dữ liệu trong app,
 - [mobile_app/](mobile_app/lib/main.dart) — App Flutter (Vân tay / Face ID + BLE + Wi-Fi LAN + MQTT)
 - [.github/workflows/build-mobile.yml](.github/workflows/build-mobile.yml) — GitHub Actions CI tự động build `.apk` (Android) và `.ipa` unsigned (iOS)
 - [docs/SO_DO_MACH.md](docs/SO_DO_MACH.md) — Sơ đồ mạch đấu nối 12V & diode bảo vệ
+- [tools/monitor/](tools/monitor/README.md) — Dashboard web chạy local, vẽ GPIO và xem sự kiện app–ESP32 qua USB Serial hoặc chế độ mô phỏng
 
 ---
 
@@ -52,3 +53,6 @@ pio device monitor
    - Nhập tên/mật khẩu Wi-Fi nhà và bấm **Lưu Wi-Fi xuống ESP32** (không cần nạp lại code).
    - *(Tùy chọn mở từ xa)* Nhập MQTT Broker (ví dụ Mosquitto riêng hoặc `broker.hivemq.com` với Topic Prefix riêng tư) và bấm **Lưu & Gửi MQTT xuống ESP32**.
 4. Quay lại tab **Điều khiển** -> bấm **MỞ CỔNG (VÂN TAY / KHUÔN MẶT)** để quét sinh trắc học và mở khóa!
+
+### 3. Mô phỏng đồ họa GPIO và luồng app–ESP32
+Xem [tools/monitor/README.md](tools/monitor/README.md) để cài và chạy dashboard. Kết nối ESP32 với PC bằng USB, mở dashboard và chọn cổng COM; điện thoại vẫn điều khiển qua BLE. Bấm **Chạy mô phỏng** để xem giao diện mà chưa cần thiết bị.

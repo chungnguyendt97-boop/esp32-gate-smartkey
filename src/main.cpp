@@ -23,6 +23,11 @@ void broadcastStatus(const char* evt) {
 void onGateStateChanged(const char* evt) {
     Serial.printf("[GATE] Event=%s | Unlocked=%d | Latch=%d | DoorOpen=%d\n",
                   evt, gGate.isUnlocked(), gGate.isLatchedOpen(), gGate.isDoorOpen());
+    Serial.printf("[MON] {\"type\":\"state\",\"event\":\"%s\",\"unlocked\":%s,\"latched\":%s,\"doorOpen\":%s}\n",
+                  evt,
+                  gGate.isUnlocked() ? "true" : "false",
+                  gGate.isLatchedOpen() ? "true" : "false",
+                  gGate.isDoorOpen() ? "true" : "false");
     broadcastStatus(evt);
 }
 
