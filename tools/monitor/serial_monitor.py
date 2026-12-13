@@ -42,6 +42,7 @@ class Monitor:
         self.demo = False
         self.serial_obj: Any = None
         self.reader: threading.Thread | None = None
+        self._serial_lock = threading.RLock()
         self.demo_stop = threading.Event()
 
     def add_event(self, event: dict[str, Any], source: str = "USB SERIAL") -> None:
@@ -70,32 +71,59 @@ class Monitor:
             import serial  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError("Chưa cài pyserial. Chạy: py -m pip install -r tools/monitor/requirements.txt") from exc
-        self.serial_obj = serial.Serial(port=port, baudrate=115200, timeout=0.25)
-        self.port = port
-        self.reader = threading.Thread(target=self._read_serial, daemon=True)
-        self.reader.start()
+        serial_obj = serial.Serial(port=port, baudrate=115200, timeout=0.25)
+        reader = threading.Thread(target=self._read_serial, args=(serial_obj,), daemon=True)
+        with self._serial_lock:
+            self.serial_obj = serial_obj
+            self.port = port
+            self.reader = reader
+        reader.start()
 
-    def _read_serial(self) -> None:
-        while self.serial_obj is not None:
+    def _read_serial(self, serial_obj: Any) -> None:
+        while True:
+            with self._serial_lock:
+                if self.serial_obj is not serial_obj:
+                    break
             try:
-                raw = self.serial_obj.readline()
+                raw = serial_obj.readline()
                 if raw:
                     event = parse_monitor_line(raw.decode("utf-8", errors="replace").strip())
                     if event:
                         self.add_event(event)
             except Exception as exc:  # Serial cable removal or driver error.
-                self.add_event({"type": "system", "message": f"Mất kết nối Serial: {exc}"})
-                self.disconnect()
+                with self._serial_lock:
+                    is_current = self.serial_obj is serial_obj
+                    if is_current:
+                        self.serial_obj = None
+                        self.port = None
+                        self.reader = None
+                if is_current:
+                    self.add_event({"type": "system", "message": f"Mất kết nối Serial: {exc}"})
+                    try:
+                        serial_obj.close()
+                    except Exception:
+                        pass
                 break
 
     def disconnect(self) -> None:
-        serial_obj, self.serial_obj = self.serial_obj, None
+        with self._serial_lock:
+            serial_obj, reader = self.serial_obj, self.reader
+            self.serial_obj = None
+            self.reader = None
+            self.port = None
         if serial_obj is not None:
+            try:
+                cancel_read = getattr(serial_obj, "cancel_read", None)
+                if cancel_read is not None:
+                    cancel_read()
+            except Exception:
+                pass
             try:
                 serial_obj.close()
             except Exception:
                 pass
-        self.port = None
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(timeout=1)
 
     def start_demo(self) -> None:
         self.disconnect()
@@ -179,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "port": monitor.port})
             if path == "/api/disconnect":
                 monitor.disconnect()
-                return self._json({"ok": True})
+                return self._json({"ok": True, "port": monitor.port, "demo": monitor.demo})
             if path == "/api/demo/start":
                 monitor.start_demo()
                 return self._json({"ok": True, "demo": True})

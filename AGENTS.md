@@ -4,6 +4,7 @@
 
 - `src/` and `include/` contain the ESP32 Arduino firmware. Keep BLE, networking, protocol/security, and gate control responsibilities in their existing modules.
 - `mobile_app/lib/` contains the Flutter UI and services; `mobile_app/scripts/` patches generated Android/iOS platform files.
+- `tools/monitor/` is a read-only USB telemetry dashboard and GPIO simulator. `tools/web-controller/` is a separate browser control app; keep its controls and credential handling out of the monitor.
 - `docs/` contains hardware wiring guidance. `platformio.ini` defines the firmware target; `.github/workflows/` contains CI workflows.
 - There are currently no committed test directories or hardware assets. Add tests alongside the relevant app or firmware work when practical.
 
@@ -13,6 +14,8 @@
 - `pio run --target upload` — flash a connected ESP32; `pio device monitor` — open its 115200-baud serial log.
 - `cd mobile_app; flutter pub get` — resolve app dependencies.
 - `cd mobile_app; flutter analyze` — run Dart static analysis; `flutter test` — run Flutter tests.
+- `.\tools\web-controller\run.ps1` — start the standalone browser app at `http://localhost:8766`.
+- `py tools/monitor/serial_monitor.py` — start the read-only GPIO monitor at `http://127.0.0.1:8765`.
 - To prepare native app folders, run `flutter create .` from `mobile_app/`, then `python scripts/configure_platforms.py` there. Review generated platform changes before committing.
 
 ## Coding Style & Naming Conventions
