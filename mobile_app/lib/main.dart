@@ -129,6 +129,11 @@ class _GateHomePageState extends State<GateHomePage> {
     return ok;
   }
 
+  Future<void> _updateBiometricPolicy(bool biometricOnly) async {
+    if (!await _verifyBiometric('Xác thực để thay đổi yêu cầu xác thực')) return;
+    await _gate.saveBiometricOnly(biometricOnly);
+  }
+
   Future<void> _biometricUnlock() async {
     if (!await _verifyBiometric('Xác thực Vân tay / Khuôn mặt để MỞ CỔNG')) return;
     await _gate.savePinLocal(_pinCtrl.text.trim());
@@ -139,6 +144,24 @@ class _GateHomePageState extends State<GateHomePage> {
     if (!await _verifyBiometric('Xác thực để GIỮ MỞ CỔNG liên tục')) return;
     await _gate.savePinLocal(_pinCtrl.text.trim());
     await _gate.holdOpen();
+  }
+
+  Future<void> _biometricLockNow() async {
+    if (!await _verifyBiometric('Xác thực để KHÓA CỔNG ngay')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+    await _gate.lockNow();
+  }
+
+  Future<void> _biometricAuxChime() async {
+    if (!await _verifyBiometric('Xác thực để bật đèn hoặc chuông cổng')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+    await _gate.auxChime();
+  }
+
+  Future<void> _biometricAuthPing() async {
+    if (!await _verifyBiometric('Xác thực để kiểm tra PIN thiết bị')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+    await _gate.authPing();
   }
 
   Future<void> _saveHoldSeconds() async {
@@ -187,6 +210,9 @@ class _GateHomePageState extends State<GateHomePage> {
     final pass = _mqttPassCtrl.text;
     final prefix = _mqttPrefixCtrl.text.trim();
 
+    if (!await _verifyBiometric('Xác thực để lưu cấu hình MQTT')) return;
+    await _gate.savePinLocal(_pinCtrl.text.trim());
+
     await _gate.saveMqttSettings(
       host: host,
       port: port,
@@ -201,8 +227,6 @@ class _GateHomePageState extends State<GateHomePage> {
     }
 
     if (_gate.isReadyForCommands) {
-      if (!await _verifyBiometric('Xác thực để đẩy cấu hình MQTT xuống ESP32')) return;
-      await _gate.savePinLocal(_pinCtrl.text.trim());
       await _gate.pushMqttToEsp32(
         host: host,
         port: port,
@@ -408,12 +432,7 @@ class _GateHomePageState extends State<GateHomePage> {
                         backgroundColor: const Color(0xFFEF4444),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      onPressed: (_gate.isReadyForCommands && !_gate.isBusy)
-                          ? () async {
-                              await _gate.savePinLocal(_pinCtrl.text.trim());
-                              await _gate.lockNow();
-                            }
-                          : null,
+                      onPressed: (_gate.isReadyForCommands && !_gate.isBusy) ? _biometricLockNow : null,
                       icon: const Icon(Icons.lock),
                       label: const Text('Khóa ngay'),
                     ),
@@ -437,12 +456,7 @@ class _GateHomePageState extends State<GateHomePage> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: (_gate.isReadyForCommands && !_gate.isBusy)
-                      ? () async {
-                          await _gate.savePinLocal(_pinCtrl.text.trim());
-                          await _gate.auxChime();
-                        }
-                      : null,
+                  onPressed: (_gate.isReadyForCommands && !_gate.isBusy) ? _biometricAuxChime : null,
                   icon: const Icon(Icons.notifications_active),
                   label: const Text('Bật đèn / Chuông cổng (Aux)'),
                 ),
@@ -504,7 +518,7 @@ class _GateHomePageState extends State<GateHomePage> {
                 title: const Text('Chỉ dùng Vân tay / Khuôn mặt'),
                 subtitle: const Text('Tắt nếu muốn cho phép nhập mật khẩu điện thoại khi tay ướt'),
                 value: _gate.biometricOnly,
-                onChanged: (v) => _gate.saveBiometricOnly(v),
+                onChanged: _updateBiometricPolicy,
               ),
               Row(
                 children: [
@@ -524,12 +538,7 @@ class _GateHomePageState extends State<GateHomePage> {
                   ),
                   const SizedBox(width: 8),
                   FilledButton(
-                    onPressed: _gate.isReadyForCommands
-                        ? () async {
-                            await _gate.savePinLocal(_pinCtrl.text.trim());
-                            await _gate.authPing();
-                          }
-                        : null,
+                    onPressed: _gate.isReadyForCommands ? _biometricAuthPing : null,
                     child: const Text('Thử PIN'),
                   ),
                 ],
