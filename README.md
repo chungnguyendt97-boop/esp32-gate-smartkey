@@ -5,7 +5,17 @@ Hệ thống khóa cổng thông minh sử dụng **ESP32** điều khiển khó
 2. **Wi-Fi LAN (`http://esp32-gate.local` hoặc IP LAN)**: Điều khiển nhanh trong mạng Wi-Fi nhà.
 3. **MQTT (qua Wi-Fi / 4G)**: Mở cổng từ xa khi vắng nhà.
 
-Mọi lệnh nhạy cảm trên ứng dụng **Flutter** đều yêu cầu xác thực **Vân tay / Face ID (`local_auth`)** của điện thoại trước khi mở khóa mã bí mật từ Keystore/Keychain và ký gói tin **Challenge-Response HMAC-SHA256** (`nonce` 16 byte dùng 1 lần) gửi tới ESP32.
+Mọi lệnh nhạy cảm trên ứng dụng **Flutter** đều dùng xác thực nội bộ của điện thoại (**Vân tay / Face ID (`local_auth`)**) trước khi mở khóa mã bí mật từ Keystore/Keychain và ký gói tin **Challenge-Response HMAC-SHA256** (`nonce` 16 byte dùng 1 lần) gửi tới ESP32. Sinh trắc học được yêu cầu theo mặc định; phương án thay thế bằng thông tin xác thực của thiết bị (PIN/mật khẩu/khoá mẫu) chỉ được bật khi người dùng chủ động tắt tùy chọn **Chỉ dùng Vân tay / Khuôn mặt**.
+
+---
+
+## Bảo mật trên ứng dụng di động
+
+- Các thao tác điều khiển và cấu hình nhạy cảm — mở/giữ mở/khóa cổng, điều khiển thiết bị phụ, kiểm tra PIN, đổi PIN/thời gian giữ mở, nạp cấu hình Wi-Fi/MQTT và thay đổi chính sách xác thực — yêu cầu xác thực nội bộ của thiết bị trước khi thực hiện. Sinh trắc học được yêu cầu theo mặc định.
+- Tùy chọn **Chỉ dùng Vân tay / Khuôn mặt** mặc định bật. Khi bật, ứng dụng không tự dùng mật khẩu khóa màn hình làm phương án thay thế; người dùng phải chủ động tắt tùy chọn để cho phép fallback bằng thông tin xác thực của thiết bị.
+- Mật khẩu MQTT được lưu bằng `FlutterSecureStorage` thay cho `SharedPreferences`. Khi nâng cấp từ cấu hình cũ, ứng dụng thử di chuyển một lần mật khẩu MQTT đã lưu cũ sang lưu trữ bảo mật và xóa giá trị cũ khỏi `SharedPreferences`; nếu di chuyển thất bại, lần khởi chạy sau có thể thử lại.
+
+Các cơ chế trên là lớp xác thực và bảo vệ dữ liệu trong app, không nhằm tuyên bố bảo vệ thiết bị khỏi mọi dạng chiếm quyền hoặc toàn bộ tình huống bị xâm nhập.
 
 ---
 
