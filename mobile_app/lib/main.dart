@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'services/biometric_auth_service.dart';
 import 'services/gate_connection_service.dart';
+import 'services/nearby_wifi_scan_service.dart';
+import 'widgets/gate_status_tiles.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,6 +43,7 @@ class GateHomePage extends StatefulWidget {
 class _GateHomePageState extends State<GateHomePage> {
   final GateConnectionService _gate = GateConnectionService();
   final BiometricAuthService _bio = BiometricAuthService();
+  final NearbyWifiScanService _wifiScanner = const NearbyWifiScanService();
 
   final TextEditingController _pinCtrl = TextEditingController();
   final TextEditingController _newPinCtrl = TextEditingController();
@@ -56,6 +60,9 @@ class _GateHomePageState extends State<GateHomePage> {
   int _tabIndex = 0;
   String _bioCapability = 'Đang kiểm tra sinh trắc học...';
   bool _bioReady = false;
+  bool _wifiScanLoading = false;
+  NearbyWifiScanStatus? _wifiScanStatus;
+  List<NearbyWifiNetwork> _nearbyWifiNetworks = const [];
 
   @override
   void initState() {
@@ -221,6 +228,48 @@ class _GateHomePageState extends State<GateHomePage> {
     await _gate.pushWifiToEsp32(ssid, pass);
   }
 
+  Future<void> _scanNearbyWifi() async {
+    if (_wifiScanLoading) return;
+    setState(() {
+      _wifiScanLoading = true;
+      _wifiScanStatus = null;
+      _nearbyWifiNetworks = const [];
+    });
+
+    final result = await _wifiScanner.scan();
+    if (!mounted) return;
+    setState(() {
+      _wifiScanLoading = false;
+      _wifiScanStatus = result.status;
+      _nearbyWifiNetworks = result.networks;
+    });
+  }
+
+  Future<void> _openAppSettings() async {
+    if (!await openAppSettings()) {
+      _showSnack('Không mở được cài đặt ứng dụng.');
+    }
+  }
+
+  String _wifiScanStatusMessage(NearbyWifiScanStatus status) {
+    switch (status) {
+      case NearbyWifiScanStatus.ready:
+        return 'Chọn mạng Wi-Fi để điền tên mạng.';
+      case NearbyWifiScanStatus.empty:
+        return 'Không tìm thấy mạng Wi-Fi. Hãy thử lại hoặc nhập SSID thủ công.';
+      case NearbyWifiScanStatus.unsupported:
+        return 'Thiết bị hoặc nền tảng này không hỗ trợ quét Wi-Fi. Hãy nhập SSID thủ công.';
+      case NearbyWifiScanStatus.permissionDenied:
+        return 'Cần cấp quyền Vị trí khi dùng ứng dụng để quét Wi-Fi. Bạn vẫn có thể nhập SSID thủ công.';
+      case NearbyWifiScanStatus.locationDisabled:
+        return 'Hãy bật dịch vụ Vị trí trên điện thoại rồi quét lại, hoặc nhập SSID thủ công.';
+      case NearbyWifiScanStatus.wifiDisabled:
+        return 'Hãy bật Wi-Fi trên điện thoại rồi quét lại, hoặc nhập SSID thủ công.';
+      case NearbyWifiScanStatus.failed:
+        return 'Không quét được Wi-Fi. Quét có thể bị giới hạn bởi Android; hãy thử lại hoặc nhập SSID thủ công.';
+    }
+  }
+
   Future<void> _saveAndPushMqtt() async {
     final host = _mqttHostCtrl.text.trim();
     final port = int.tryParse(_mqttPortCtrl.text.trim()) ?? 1883;
@@ -270,30 +319,6 @@ class _GateHomePageState extends State<GateHomePage> {
       ),
       padding: const EdgeInsets.all(16),
       child: child,
-    );
-  }
-
-  Widget _stat(String label, String value) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-        decoration: BoxDecoration(
-          color: const Color(0xFF0D1524),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFF22304A)),
-        ),
-        child: Column(
-          children: [
-            Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF8B9BB8))),
-            const SizedBox(height: 4),
-            Text(
-              value,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -420,14 +445,14 @@ class _GateHomePageState extends State<GateHomePage> {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  _stat('Cảm biến cửa', st.doorOpen ? (st.alarmActive ? 'MỞ QUÁ LÂU!' : 'ĐANG MỞ') : 'ĐÃ ĐÓNG'),
-                  const SizedBox(width: 8),
-                  _stat('BLE', _gate.isBleConnected ? '${st.bleRssi} dBm' : 'Ngắt'),
-                  const SizedBox(width: 8),
-                  _stat('Wi-Fi / IP', st.wifiConnected ? (st.ipAddress.isEmpty ? 'Online' : st.ipAddress) : 'Offline'),
-                ],
+              GateStatusTiles(
+                doorStatus: st.doorOpen
+                    ? (st.alarmActive ? 'MỞ QUÁ LÂU!' : 'ĐANG MỞ')
+                    : 'ĐÃ ĐÓNG',
+                bleStatus: _gate.isBleConnected ? '${st.bleRssi} dBm' : 'Ngắt',
+                wifiStatus: st.wifiConnected
+                    ? (st.ipAddress.isEmpty ? 'Online' : st.ipAddress)
+                    : 'Offline',
               ),
               const SizedBox(height: 14),
               SizedBox(
@@ -624,6 +649,71 @@ class _GateHomePageState extends State<GateHomePage> {
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF8B9BB8)),
               ),
               const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _wifiScanLoading ? null : _scanNearbyWifi,
+                  icon: _wifiScanLoading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.wifi_find),
+                  label: Text(_wifiScanLoading ? 'Đang quét Wi-Fi...' : 'Quét Wi-Fi lân cận'),
+                ),
+              ),
+              if (_wifiScanStatus != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  _wifiScanStatusMessage(_wifiScanStatus!),
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF8B9BB8)),
+                ),
+                if (_wifiScanStatus == NearbyWifiScanStatus.permissionDenied)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: _openAppSettings,
+                      child: const Text('Mở cài đặt quyền'),
+                    ),
+                  ),
+              ],
+              if (_nearbyWifiNetworks.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: ListView.separated(
+                    primary: false,
+                    shrinkWrap: true,
+                    itemCount: _nearbyWifiNetworks.length,
+                    separatorBuilder: (context, index) =>
+                        const Divider(height: 1, color: Color(0xFF22304A)),
+                    itemBuilder: (context, index) {
+                      final network = _nearbyWifiNetworks[index];
+                      final selected = _wifiSsidCtrl.text == network.ssid;
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        selected: selected,
+                        leading: const Icon(Icons.wifi, size: 20),
+                        title: Text(
+                          network.ssid,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text('${network.rssi} dBm · ${network.security}'),
+                        trailing: selected ? const Icon(Icons.check, size: 20) : null,
+                        onTap: () {
+                          setState(() {
+                            _wifiSsidCtrl.text = network.ssid;
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
               TextField(
                 controller: _wifiSsidCtrl,
                 decoration: const InputDecoration(
@@ -643,6 +733,11 @@ class _GateHomePageState extends State<GateHomePage> {
                   fillColor: Color(0xFF0D1524),
                   border: OutlineInputBorder(),
                 ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Danh sách là kết quả quét từ điện thoại; trạng thái kết nối Wi-Fi của ESP32 được cập nhật riêng.',
+                style: TextStyle(fontSize: 11, color: Color(0xFF8B9BB8)),
               ),
               const SizedBox(height: 10),
               SizedBox(

@@ -636,7 +636,11 @@ class GateConnectionService extends ChangeNotifier {
           return true;
       }
     } catch (e) {
-      _addLog('Lỗi gửi lệnh: $e');
+      if (cmdByte == GateCmd.setWifi) {
+        _addLog('Lỗi gửi cấu hình Wi-Fi.');
+      } else {
+        _addLog('Lỗi gửi lệnh: $e');
+      }
       return false;
     } finally {
       _busy = false;
