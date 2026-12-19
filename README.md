@@ -56,3 +56,33 @@ pio device monitor
 
 ### 3. Mô phỏng đồ họa GPIO và luồng app–ESP32
 Xem [tools/monitor/README.md](tools/monitor/README.md) để cài và chạy dashboard. Kết nối ESP32 với PC bằng USB, mở dashboard và chọn cổng COM; điện thoại vẫn điều khiển qua BLE. Bấm **Chạy mô phỏng** để xem giao diện mà chưa cần thiết bị.
+
+## CI và release tự động
+
+- Workflow `CI` chạy build firmware, phân tích/test Flutter và test dashboard monitor trên mỗi push lên `main`/`master`, pull request và manual dispatch.
+- Workflow `Build Mobile App` build và tải artifact Android/iOS thủ công.
+- Workflow `Release` chạy khi push tag theo mẫu `v*` hoặc manual dispatch với một tag đã tồn tại. Release chứa firmware (`firmware.bin`), APK Android và IPA iOS unsigned.
+
+Để Android release dùng keystore thay vì debug signing, thêm 4 repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Có thể tạo giá trị keystore base64 bằng PowerShell:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("D:\duong-dan\upload-keystore.jks"))
+```
+
+Nếu chưa cấu hình secrets, workflow vẫn build APK nhưng APK dùng debug signing. iOS release artifact luôn unsigned do GitHub-hosted runner không có signing identity của project.
+
+## Chạy CI/release local trên máy Windows
+
+Script PowerShell [run-local-ci-release.ps1](tools/run-local-ci-release.ps1) chạy build firmware, Flutter analyze/test và monitor tests:
+
+```powershell
+.\tools\run-local-ci-release.cmd -Action ci
+```
+
+Sau khi commit thay đổi, tạo và push tag để GitHub Release workflow tự build/publish:
+
+```powershell
+.\tools\run-local-ci-release.cmd -Action release -Tag v1.0.0
+```
+
+Script sẽ yêu cầu xác nhận trước khi tạo/push tag. Dùng `-Force` để bỏ xác nhận hoặc `-NoPush` để chỉ tạo tag local. `-AllowDirty` chỉ dùng với `-Action ci`; release luôn yêu cầu working tree sạch để tránh tạo tag từ commit không chứa các thay đổi đang sửa.

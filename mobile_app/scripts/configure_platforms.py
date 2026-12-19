@@ -434,6 +434,55 @@ def patch_android_gradle() -> None:
         text = gradle_path.read_text(encoding="utf-8")
         text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 23", text)
         text = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 23", text)
+
+        if name == "build.gradle.kts" and "keystorePropertiesFile" not in text:
+            imports = (
+                "import java.io.FileInputStream\n"
+                "import java.util.Properties\n\n"
+            )
+            if "import java.io.FileInputStream" not in text:
+                text = imports + text
+
+            properties = (
+                "\nval keystorePropertiesFile = rootProject.file(\"key.properties\")\n"
+                "val keystoreProperties = Properties()\n"
+                "if (keystorePropertiesFile.exists()) {\n"
+                "    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n"
+                "}\n"
+            )
+            android_match = re.search(r"(?m)^android \{", text)
+            if android_match:
+                text = text[: android_match.start()] + properties + "\n" + text[android_match.start() :]
+
+            signing_configs = (
+                "    signingConfigs {\n"
+                "        if (keystorePropertiesFile.exists()) {\n"
+                "            create(\"release\") {\n"
+                "                keyAlias = keystoreProperties.getProperty(\"keyAlias\")\n"
+                "                keyPassword = keystoreProperties.getProperty(\"keyPassword\")\n"
+                "                storeFile = rootProject.file(keystoreProperties.getProperty(\"storeFile\"))\n"
+                "                storePassword = keystoreProperties.getProperty(\"storePassword\")\n"
+                "            }\n"
+                "        }\n"
+                "    }\n\n"
+            )
+            default_match = re.search(r"(?m)^    defaultConfig \{", text)
+            if default_match:
+                text = text[: default_match.start()] + signing_configs + text[default_match.start() :]
+
+            text = re.sub(
+                r"signingConfig\s*=\s*signingConfigs\.getByName\(\"debug\"\)",
+                (
+                    "signingConfig =\n"
+                    "                if (keystorePropertiesFile.exists()) {\n"
+                    "                    signingConfigs.getByName(\"release\")\n"
+                    "                } else {\n"
+                    "                    signingConfigs.getByName(\"debug\")\n"
+                    "                }"
+                ),
+                text,
+            )
+
         gradle_path.write_text(text, encoding="utf-8")
         print(f"Patched {gradle_path}")
 

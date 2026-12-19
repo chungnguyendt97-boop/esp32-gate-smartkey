@@ -121,12 +121,17 @@ class GateConnectionService extends ChangeNotifier {
   bool _bleScanning = false;
   bool _bleConnecting = false;
   bool _bleConnected = false;
+  bool _lanConnected = false;
+  bool _lanChecking = false;
+  bool _disposed = false;
+  Timer? _lanStatusTimer;
 
   // MQTT state
   MqttServerClient? _mqttClient;
   StreamSubscription<List<MqttReceivedMessage<MqttMessage>>>? _mqttSub;
   bool _mqttConnecting = false;
   bool _mqttConnected = false;
+  bool _mqttDeviceSeen = false;
   Uint8List? _mqttNonce;
   Completer<Uint8List>? _mqttNonceCompleter;
 
@@ -149,6 +154,12 @@ class GateConnectionService extends ChangeNotifier {
   bool get isBleConnected => _bleConnected;
   bool get isMqttConnecting => _mqttConnecting;
   bool get isMqttConnected => _mqttConnected;
+  bool get isLanChecking => _lanChecking;
+  bool get isEsp32Connected => switch (_mode) {
+        TransportMode.ble => _bleConnected,
+        TransportMode.wifiLan => _lanConnected,
+        TransportMode.mqtt => _mqttConnected && _mqttDeviceSeen,
+      };
   bool get isBusy => _busy;
 
   bool get isReadyForCommands {
@@ -180,7 +191,9 @@ class GateConnectionService extends ChangeNotifier {
     _mqttPort = prefs.getInt(_prefMqttPort) ?? 1883;
     _mqttUser = prefs.getString(_prefMqttUser) ?? '';
     final legacyMqttPass = prefs.getString(_prefMqttPass) ?? '';
-    if (secureStorageAvailable && secureMqttPass == null && legacyMqttPass.isNotEmpty) {
+    if (secureStorageAvailable &&
+        secureMqttPass == null &&
+        legacyMqttPass.isNotEmpty) {
       try {
         await _secureStorage.write(key: _secMqttPassKey, value: legacyMqttPass);
         secureMqttPass = legacyMqttPass;
@@ -195,7 +208,8 @@ class GateConnectionService extends ChangeNotifier {
     }
     _mqttPass = secureStorageAvailable ? (secureMqttPass ?? '') : '';
     if (legacyMqttPass.isNotEmpty && _mqttPass.isEmpty) {
-      _addLog('Không truy cập được mật khẩu MQTT an toàn; hãy nhập lại mật khẩu trong Cài đặt.');
+      _addLog(
+          'Không truy cập được mật khẩu MQTT an toàn; hãy nhập lại mật khẩu trong Cài đặt.');
     }
     _mqttPrefix = prefs.getString(_prefMqttPrefix) ?? 'motogate/esp32-gate';
     _biometricOnly = prefs.getBool(_prefBioOnly) ?? true;
@@ -206,6 +220,15 @@ class GateConnectionService extends ChangeNotifier {
 
   void setMode(TransportMode next) {
     _mode = next;
+    _lanStatusTimer?.cancel();
+    if (next == TransportMode.wifiLan) {
+      refreshLanStatus(quiet: true);
+      _lanStatusTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        refreshLanStatus(quiet: true);
+      });
+    } else {
+      _lanConnected = false;
+    }
     notifyListeners();
   }
 
@@ -225,7 +248,9 @@ class GateConnectionService extends ChangeNotifier {
   }
 
   Future<void> saveLanHost(String host) async {
-    _lanHost = host.trim();
+    final next = host.trim();
+    if (_lanHost != next) _lanConnected = false;
+    _lanHost = next;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefLanHost, _lanHost);
     notifyListeners();
@@ -257,7 +282,8 @@ class GateConnectionService extends ChangeNotifier {
       }
       await prefs.remove(_prefMqttPass);
     } catch (_) {
-      _addLog('Không lưu được mật khẩu MQTT vào vùng lưu trữ bảo mật của điện thoại.');
+      _addLog(
+          'Không lưu được mật khẩu MQTT vào vùng lưu trữ bảo mật của điện thoại.');
       return false;
     }
     notifyListeners();
@@ -274,9 +300,10 @@ class GateConnectionService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _applyStatusJson(String jsonStr) {
+  bool _applyStatusJson(String jsonStr) {
     try {
       final map = jsonDecode(jsonStr) as Map<String, dynamic>;
+      if (!map.containsKey('locked')) return false;
       final parsed = GateStatus.fromJson(map);
       final prevEvt = _status.lastEvent;
       _status = parsed;
@@ -284,10 +311,14 @@ class GateConnectionService extends ChangeNotifier {
         _lanHost = parsed.ipAddress;
       }
       if (parsed.lastEvent.isNotEmpty && parsed.lastEvent != prevEvt) {
-        _addLog('ESP32: ${parsed.lastEvent} | Cửa: ${parsed.doorOpen ? "MỞ" : "ĐÓNG"}');
+        _addLog(
+            'ESP32: ${parsed.lastEvent} | Cửa: ${parsed.doorOpen ? "MỞ" : "ĐÓNG"}');
       }
       notifyListeners();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   // ========================================================================
@@ -361,7 +392,8 @@ class GateConnectionService extends ChangeNotifier {
         }
       });
 
-      await device.connect(timeout: const Duration(seconds: 10), autoConnect: false);
+      await device.connect(
+          timeout: const Duration(seconds: 10), autoConnect: false);
       if (Platform.isAndroid) {
         try {
           await device.requestMtu(247);
@@ -379,7 +411,9 @@ class GateConnectionService extends ChangeNotifier {
         if (c.uuid == GateBleUuids.command) _bleCommandChar = c;
         if (c.uuid == GateBleUuids.status) _bleStatusChar = c;
       }
-      if (_bleChallengeChar == null || _bleCommandChar == null || _bleStatusChar == null) {
+      if (_bleChallengeChar == null ||
+          _bleCommandChar == null ||
+          _bleStatusChar == null) {
         throw Exception('Thiếu Characteristic BLE bắt buộc');
       }
 
@@ -429,21 +463,40 @@ class GateConnectionService extends ChangeNotifier {
   // Wi-Fi LAN HTTP Transport
   // ========================================================================
   Uri _lanUri(String path) {
-    final host = _lanHost.trim().replaceAll(RegExp(r'^https?://'), '').replaceAll('/', '');
+    final host = _lanHost
+        .trim()
+        .replaceAll(RegExp(r'^https?://'), '')
+        .replaceAll('/', '');
     return Uri.parse('http://$host$path');
   }
 
-  Future<void> refreshLanStatus() async {
+  Future<void> refreshLanStatus({bool quiet = false}) async {
+    if (_disposed || _lanChecking || _lanHost.isEmpty) return;
+    final host = _lanHost;
+    _lanChecking = true;
+    notifyListeners();
     try {
-      final res = await http.get(_lanUri('/api/status')).timeout(const Duration(seconds: 4));
+      final res = await http
+          .get(_lanUri('/api/status'))
+          .timeout(const Duration(seconds: 4));
+      if (_disposed || _lanHost != host || _mode != TransportMode.wifiLan) {
+        return;
+      }
       if (res.statusCode == 200) {
-        _applyStatusJson(res.body);
-        _addLog('Đã cập nhật trạng thái qua Wi-Fi LAN.');
+        _lanConnected = _applyStatusJson(res.body);
+        if (!quiet) _addLog('Đã kiểm tra trạng thái qua Wi-Fi LAN.');
       } else {
-        _addLog('Wi-Fi LAN trả về mã ${res.statusCode}');
+        _lanConnected = false;
+        if (!quiet) _addLog('Wi-Fi LAN trả về mã ${res.statusCode}');
       }
     } catch (e) {
-      _addLog('Không kết nối được Wi-Fi LAN ($_lanHost): $e');
+      if (_lanHost == host) _lanConnected = false;
+      if (!_disposed && !quiet) {
+        _addLog('Không kết nối được Wi-Fi LAN ($host): $e');
+      }
+    } finally {
+      _lanChecking = false;
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -462,18 +515,19 @@ class GateConnectionService extends ChangeNotifier {
     try {
       await disconnectMqtt();
       final clientId = 'GateApp-${DateTime.now().millisecondsSinceEpoch}';
-      final client = MqttServerClient.withPort(_mqttHost.trim(), clientId, _mqttPort);
+      final client =
+          MqttServerClient.withPort(_mqttHost.trim(), clientId, _mqttPort);
       client.keepAlivePeriod = 20;
       client.connectTimeoutPeriod = 5000;
       client.onDisconnected = () {
         _mqttConnected = false;
+        _mqttDeviceSeen = false;
         _addLog('Đã ngắt kết nối MQTT.');
         notifyListeners();
       };
 
-      final connMsg = MqttConnectMessage()
-          .withClientIdentifier(clientId)
-          .startClean();
+      final connMsg =
+          MqttConnectMessage().withClientIdentifier(clientId).startClean();
       if (_mqttUser.isNotEmpty) {
         connMsg.authenticateAs(_mqttUser, _mqttPass);
       }
@@ -494,24 +548,31 @@ class GateConnectionService extends ChangeNotifier {
       _mqttSub = client.updates?.listen((events) {
         for (final msg in events) {
           final rec = msg.payload as MqttPublishMessage;
-          final text = MqttPublishPayload.bytesToStringAsString(rec.payload.message).trim();
+          final text =
+              MqttPublishPayload.bytesToStringAsString(rec.payload.message)
+                  .trim();
           if (msg.topic == '$_mqttPrefix/challenge') {
             final bytes = _hexToBytes(text);
             if (bytes != null) {
               _mqttNonce = bytes;
-              if (_mqttNonceCompleter != null && !_mqttNonceCompleter!.isCompleted) {
+              if (_mqttNonceCompleter != null &&
+                  !_mqttNonceCompleter!.isCompleted) {
                 _mqttNonceCompleter!.complete(bytes);
               }
             }
           } else if (msg.topic == '$_mqttPrefix/status') {
-            _applyStatusJson(text);
+            if (_applyStatusJson(text)) {
+              _mqttDeviceSeen = true;
+              notifyListeners();
+            }
           }
         }
       });
 
       // Request current challenge & status
       final builder = MqttClientPayloadBuilder()..addString('CHALLENGE');
-      client.publishMessage('$_mqttPrefix/req', MqttQos.atLeastOnce, builder.payload!);
+      client.publishMessage(
+          '$_mqttPrefix/req', MqttQos.atLeastOnce, builder.payload!);
       _addLog('Đã kết nối MQTT tới $_mqttHost:$_mqttPort');
     } catch (e) {
       _addLog('Kết nối MQTT thất bại: $e');
@@ -529,6 +590,7 @@ class GateConnectionService extends ChangeNotifier {
     } catch (_) {}
     _mqttClient = null;
     _mqttConnected = false;
+    _mqttDeviceSeen = false;
     _mqttNonce = null;
     notifyListeners();
   }
@@ -562,7 +624,8 @@ class GateConnectionService extends ChangeNotifier {
     return out;
   }
 
-  Future<bool> sendCommand(int cmdByte, {List<int> extraBytes = const []}) async {
+  Future<bool> sendCommand(int cmdByte,
+      {List<int> extraBytes = const []}) async {
     if (_pin.length < 4 || _pin.length > 16) {
       _addLog('Mã PIN không hợp lệ (4–16 ký tự).');
       return false;
@@ -578,7 +641,9 @@ class GateConnectionService extends ChangeNotifier {
     try {
       switch (_mode) {
         case TransportMode.ble:
-          if (!_bleConnected || _bleChallengeChar == null || _bleCommandChar == null) {
+          if (!_bleConnected ||
+              _bleChallengeChar == null ||
+              _bleCommandChar == null) {
             _addLog('Chưa kết nối BLE tới ESP32.');
             return false;
           }
@@ -588,7 +653,9 @@ class GateConnectionService extends ChangeNotifier {
           return true;
 
         case TransportMode.wifiLan:
-          final chRes = await http.get(_lanUri('/api/challenge')).timeout(const Duration(seconds: 4));
+          final chRes = await http
+              .get(_lanUri('/api/challenge'))
+              .timeout(const Duration(seconds: 4));
           if (chRes.statusCode != 200) {
             _addLog('Không lấy được challenge từ Wi-Fi LAN.');
             return false;
@@ -621,7 +688,8 @@ class GateConnectionService extends ChangeNotifier {
           }
           _mqttNonceCompleter = Completer<Uint8List>();
           final reqBuilder = MqttClientPayloadBuilder()..addString('CHALLENGE');
-          _mqttClient!.publishMessage('$_mqttPrefix/req', MqttQos.atLeastOnce, reqBuilder.payload!);
+          _mqttClient!.publishMessage(
+              '$_mqttPrefix/req', MqttQos.atLeastOnce, reqBuilder.payload!);
           final nonce = await _mqttNonceCompleter!.future.timeout(
             const Duration(seconds: 4),
             onTimeout: () => _mqttNonce ?? Uint8List(0),
@@ -631,8 +699,10 @@ class GateConnectionService extends ChangeNotifier {
             return false;
           }
           final packet = _signPacket(nonce, cmdByte, extraBytes);
-          final cmdBuilder = MqttClientPayloadBuilder()..addString(_bytesToHex(packet));
-          _mqttClient!.publishMessage('$_mqttPrefix/cmd', MqttQos.atLeastOnce, cmdBuilder.payload!);
+          final cmdBuilder = MqttClientPayloadBuilder()
+            ..addString(_bytesToHex(packet));
+          _mqttClient!.publishMessage(
+              '$_mqttPrefix/cmd', MqttQos.atLeastOnce, cmdBuilder.payload!);
           return true;
       }
     } catch (e) {
@@ -663,13 +733,15 @@ class GateConnectionService extends ChangeNotifier {
   }
 
   Future<bool> changePin(String newPin) async {
-    final ok = await sendCommand(GateCmd.changePin, extraBytes: utf8.encode(newPin));
+    final ok =
+        await sendCommand(GateCmd.changePin, extraBytes: utf8.encode(newPin));
     if (ok) await savePinLocal(newPin);
     return ok;
   }
 
   Future<bool> pushWifiToEsp32(String ssid, String pass) {
-    return sendCommand(GateCmd.setWifi, extraBytes: utf8.encode('$ssid\n$pass'));
+    return sendCommand(GateCmd.setWifi,
+        extraBytes: utf8.encode('$ssid\n$pass'));
   }
 
   Future<bool> pushMqttToEsp32({
@@ -685,6 +757,8 @@ class GateConnectionService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _lanStatusTimer?.cancel();
     _bleScanSub?.cancel();
     _bleChallengeSub?.cancel();
     _bleStatusSub?.cancel();
