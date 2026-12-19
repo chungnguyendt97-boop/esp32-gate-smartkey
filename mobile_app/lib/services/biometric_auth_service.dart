@@ -35,18 +35,29 @@ class BiometricAuthService {
     }
   }
 
+  Future<bool?> hasEnrolledBiometrics() async {
+    try {
+      return (await _auth.getAvailableBiometrics()).isNotEmpty;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   Future<bool> authenticate({
     required String reason,
     bool biometricOnly = true,
   }) async {
     try {
       final enrolled = await _auth.getAvailableBiometrics();
-      final useBiometricOnly = biometricOnly && enrolled.isNotEmpty;
+      // In strict mode, never silently fall back to the device passcode when
+      // no biometric is enrolled. The user can explicitly allow that fallback
+      // with the app's "biometric only" setting.
+      if (biometricOnly && enrolled.isEmpty) return false;
       return await _auth.authenticate(
         localizedReason: reason,
         options: AuthenticationOptions(
           stickyAuth: true,
-          biometricOnly: useBiometricOnly,
+          biometricOnly: biometricOnly,
           useErrorDialogs: true,
         ),
       );

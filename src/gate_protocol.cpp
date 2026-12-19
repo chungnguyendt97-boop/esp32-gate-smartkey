@@ -20,6 +20,8 @@ void GateProtocol::splitLines(const String& input, String* parts, size_t maxPart
 bool GateProtocol::processPacket(const uint8_t* data, size_t len, const char* transportTag, String& outEvent) {
     if (!data || len < HMAC_LEN + 1) {
         outEvent = "BAD_PACKET";
+        Serial.printf("[MON] {\"type\":\"auth\",\"transport\":\"%s\",\"result\":\"BAD_PACKET\"}\n",
+                      transportTag ? transportTag : "UNKNOWN");
         return false;
     }
 
@@ -31,15 +33,33 @@ bool GateProtocol::processPacket(const uint8_t* data, size_t len, const char* tr
     if (auth == AuthResult::LOCKED_OUT) {
         _gate.beep(3, 120, 60);
         outEvent = "AUTH_LOCKOUT";
+        Serial.printf("[MON] {\"type\":\"auth\",\"transport\":\"%s\",\"result\":\"LOCKOUT\"}\n",
+                      transportTag ? transportTag : "UNKNOWN");
         return false;
     }
     if (auth != AuthResult::OK) {
         _gate.beep(2, 120, 60);
         outEvent = "AUTH_FAIL";
+        Serial.printf("[MON] {\"type\":\"auth\",\"transport\":\"%s\",\"result\":\"AUTH_FAIL\"}\n",
+                      transportTag ? transportTag : "UNKNOWN");
         return false;
     }
 
     GateCmd cmd = static_cast<GateCmd>(signedMsg[0]);
+    const char* cmdName = "UNKNOWN_CMD";
+    switch (cmd) {
+        case GateCmd::UNLOCK_PULSE: cmdName = "UNLOCK_PULSE"; break;
+        case GateCmd::LOCK_NOW: cmdName = "LOCK_NOW"; break;
+        case GateCmd::HOLD_OPEN: cmdName = "HOLD_OPEN"; break;
+        case GateCmd::AUX_CHIME: cmdName = "AUX_CHIME"; break;
+        case GateCmd::AUTH_PING: cmdName = "AUTH_PING"; break;
+        case GateCmd::SET_HOLD_MS: cmdName = "SET_HOLD_MS"; break;
+        case GateCmd::CHANGE_PIN: cmdName = "CHANGE_PIN"; break;
+        case GateCmd::SET_WIFI: cmdName = "SET_WIFI"; break;
+        case GateCmd::SET_MQTT: cmdName = "SET_MQTT"; break;
+    }
+    Serial.printf("[MON] {\"type\":\"command\",\"transport\":\"%s\",\"command\":\"%s\",\"result\":\"AUTH_OK\"}\n",
+                  transportTag ? transportTag : "UNKNOWN", cmdName);
     const uint8_t* extra = signedMsg + 1;
     size_t extraLen = signedLen - 1;
 

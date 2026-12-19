@@ -1,5 +1,12 @@
 #include "gate_controller.h"
 
+namespace {
+void logGpio(uint8_t pin, uint8_t level, const char* signal) {
+    Serial.printf("[MON] {\"type\":\"gpio\",\"gpio\":%u,\"level\":%u,\"signal\":\"%s\"}\n",
+                  static_cast<unsigned>(pin), static_cast<unsigned>(level), signal);
+}
+}
+
 void GateController::begin(uint32_t unlockHoldMs) {
     _unlockHoldMs = constrain(unlockHoldMs, MIN_UNLOCK_HOLD_MS, MAX_UNLOCK_HOLD_MS);
 
@@ -31,16 +38,20 @@ void GateController::applyLockRelay(bool unlock) {
     // Fail-secure electric bolt/strike: energized = unlocked, de-energized = locked
     digitalWrite(PIN_RELAY_LOCK, unlock ? RELAY_ON : RELAY_OFF);
 #endif
+    logGpio(PIN_RELAY_LOCK, digitalRead(PIN_RELAY_LOCK),
+            unlock ? "LOCK_RELAY_UNLOCK" : "LOCK_RELAY_LOCK");
 }
 
 void GateController::applyAuxRelay(bool on) {
     _auxActive = on;
     digitalWrite(PIN_RELAY_AUX, on ? RELAY_ON : RELAY_OFF);
+    logGpio(PIN_RELAY_AUX, digitalRead(PIN_RELAY_AUX), on ? "AUX_RELAY_ON" : "AUX_RELAY_OFF");
 }
 
 void GateController::applyBuzzer(bool on) {
     _beepState = on;
     digitalWrite(PIN_BUZZER, on ? HIGH : LOW);
+    logGpio(PIN_BUZZER, digitalRead(PIN_BUZZER), on ? "BUZZER_ON" : "BUZZER_OFF");
 }
 
 void GateController::emitEvent(const char* evt) {
@@ -122,6 +133,8 @@ void GateController::updateDoorSensor() {
 
     if (openNow != _doorOpen) {
         _doorOpen = openNow;
+        logGpio(PIN_DOOR_SENSOR, digitalRead(PIN_DOOR_SENSOR),
+                _doorOpen ? "DOOR_SENSOR_OPEN" : "DOOR_SENSOR_CLOSED");
         if (_doorOpen) {
             _doorOpenedAtMs = now;
             _doorAlarmActive = false;
@@ -159,6 +172,7 @@ void GateController::updateExitButton() {
         }
     } else if (reading == LOW && !_btnHandled && (now - _lastBtnChangeMs >= 50)) {
         _btnHandled = true;
+        logGpio(PIN_EXIT_BUTTON, reading, "EXIT_BUTTON_PRESSED");
         unlockPulse("EXIT_BTN");
     }
 }
@@ -179,6 +193,7 @@ void GateController::updateStatusLed() {
         if (!_ledState) {
             _ledState = true;
             digitalWrite(PIN_STATUS_LED, HIGH);
+            logGpio(PIN_STATUS_LED, HIGH, "STATUS_LED_ON");
         }
         return;
     }
@@ -188,6 +203,8 @@ void GateController::updateStatusLed() {
         _lastLedMs = now;
         _ledState = !_ledState;
         digitalWrite(PIN_STATUS_LED, _ledState ? HIGH : LOW);
+        logGpio(PIN_STATUS_LED, _ledState ? HIGH : LOW,
+                _ledState ? "STATUS_LED_ON" : "STATUS_LED_OFF");
     }
 }
 
