@@ -84,9 +84,34 @@ if ($Tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$') {
     throw "Tag '$Tag' is invalid. Use format vMAJOR.MINOR.PATCH."
 }
 
-$existingTag = git tag --list $Tag
-if ($existingTag) {
-    throw "Tag '$Tag' already exists."
+$localTag = git tag --list $Tag
+$remoteTagOutput = git ls-remote --tags origin "refs/tags/$Tag" "refs/tags/$Tag^{}"
+$remoteTag = [bool]($remoteTagOutput -and $remoteTagOutput.Trim())
+
+if ($remoteTag) {
+    Write-Host "`nTag '$Tag' already exists on origin:" -ForegroundColor Yellow
+    $remoteTagOutput | Write-Host
+    Write-Host "No tag was created or pushed. Check the GitHub repository and tag page shown for origin." -ForegroundColor Yellow
+    exit 0
+}
+
+if ($localTag) {
+    Write-Host "`nTag '$Tag' exists locally but is not visible on origin." -ForegroundColor Yellow
+    if (-not $NoPush) {
+        if (-not $Force) {
+            $answer = Read-Host "Push existing local tag '$Tag' to origin? (y/N)"
+            if ($answer -notmatch '^(y|yes)$') {
+                Write-Host "Release cancelled." -ForegroundColor Yellow
+                exit 0
+            }
+        }
+        Invoke-Checked "Push local tag $Tag" { git push origin $Tag }
+        Write-Host "`nTag '$Tag' pushed. GitHub Release workflow will build and publish the release." -ForegroundColor Green
+    } else {
+        Write-Host "Local tag '$Tag' is ready; push it when ready:"
+        Write-Host "git push origin $Tag"
+    }
+    exit 0
 }
 
 if (-not $Force) {
