@@ -35,6 +35,7 @@ jobs:
         with:
           name: firmware
           path: .pio/build/esp32dev/firmware.bin
+          if-no-files-found: error
 
   android:
     name: Build Android APK
@@ -84,6 +85,7 @@ jobs:
         with:
           name: android-apk
           path: mobile_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
 
   ios:
     name: Build unsigned iOS IPA
@@ -119,16 +121,34 @@ jobs:
         with:
           name: ios-ipa
           path: mobile_app/build/ios/ipa/esp32-gate-smartlock-unsigned.ipa
+          if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
     needs: [firmware, android, ios]
     runs-on: ubuntu-latest
     steps:
-      - name: Download artifacts
+      - name: Download firmware
         uses: actions/download-artifact@v4
         with:
-          path: dist
+          name: firmware
+          path: dist/firmware
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: dist/android-apk
+      - name: Download iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-ipa
+          path: dist/ios-ipa
+      - name: Verify release assets
+        run: |
+          test -f dist/firmware/firmware.bin
+          test -f dist/android-apk/app-release.apk
+          test -f dist/ios-ipa/esp32-gate-smartlock-unsigned.ipa
+          find dist -maxdepth 2 -type f -print
       - name: Publish
         uses: softprops/action-gh-release@v2
         with:
