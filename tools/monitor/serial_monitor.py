@@ -222,14 +222,18 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser(description="Web monitor for ESP32 smart gate GPIO and app events")
     parser.add_argument("--port", type=int, default=8765, help="Local web port (default: 8765)")
+    parser.add_argument("--demo", action="store_true", help="Start the GPIO simulation automatically")
     args = parser.parse_args()
+    if args.demo:
+        monitor.start_demo()
+        print("GPIO demo mode started.")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"ESP32 Gate Monitor: http://127.0.0.1:{args.port}")
-    print("Chỉ lắng nghe trên máy này. Nhấn Ctrl+C để thoát.")
+    print("Listening locally. Press Ctrl+C to exit.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nĐang dừng monitor...")
+        print("\nStopping monitor...")
     finally:
         monitor.stop_demo()
         monitor.disconnect()

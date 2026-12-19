@@ -142,7 +142,10 @@ bool SecurityManager::setPin(const char* newPin, size_t len) {
 
     Preferences prefs;
     if (!prefs.begin(NVS_NS, false)) return false;
-    prefs.putString(KEY_PIN, updated);
+    if (prefs.putString(KEY_PIN, updated) == 0) {
+        prefs.end();
+        return false;
+    }
     prefs.end();
 
     _pin = updated;
@@ -191,17 +194,32 @@ void SecurityManager::saveWifiConfig(const String& ssid, const String& pass) {
     if (!prefs.begin(NVS_NS, false)) return;
     prefs.putString(KEY_WIFI_SSID, ssid);
     prefs.putString(KEY_WIFI_PASS, pass);
+    if (prefs.getString(KEY_WIFI_SSID, String()) != ssid ||
+        prefs.getString(KEY_WIFI_PASS, String()) != pass) {
+        prefs.end();
+        return;
+    }
     prefs.end();
 }
 
 void SecurityManager::saveMqttConfig(const String& host, uint16_t port, const String& user, const String& pass, const String& prefix) {
     Preferences prefs;
     if (!prefs.begin(NVS_NS, false)) return;
+    const uint16_t savedPort = port == 0 ? DEFAULT_MQTT_PORT : port;
+    const String savedPrefix = prefix.isEmpty() ? String(DEFAULT_MQTT_PREFIX) : prefix;
     prefs.putString(KEY_MQTT_HOST, host);
-    prefs.putUShort(KEY_MQTT_PORT, port == 0 ? DEFAULT_MQTT_PORT : port);
+    prefs.putUShort(KEY_MQTT_PORT, savedPort);
     prefs.putString(KEY_MQTT_USER, user);
     prefs.putString(KEY_MQTT_PASS, pass);
-    prefs.putString(KEY_MQTT_PREF, prefix.isEmpty() ? String(DEFAULT_MQTT_PREFIX) : prefix);
+    prefs.putString(KEY_MQTT_PREF, savedPrefix);
+    if (prefs.getString(KEY_MQTT_HOST, String()) != host ||
+        prefs.getUShort(KEY_MQTT_PORT, 0) != savedPort ||
+        prefs.getString(KEY_MQTT_USER, String()) != user ||
+        prefs.getString(KEY_MQTT_PASS, String()) != pass ||
+        prefs.getString(KEY_MQTT_PREF, String()) != savedPrefix) {
+        prefs.end();
+        return;
+    }
     prefs.end();
 }
 

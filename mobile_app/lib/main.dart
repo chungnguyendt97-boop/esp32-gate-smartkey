@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'services/biometric_auth_service.dart';
@@ -315,14 +317,29 @@ class _GateHomePageState extends State<GateHomePage> {
   }
 
   Widget _card(Widget child) {
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF131C2E),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF22304A)),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(24),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                const Color(0xFFFFFFFF).withValues(alpha: 0.14),
+                const Color(0xFF91C8FF).withValues(alpha: 0.07),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: const Color(0xFFFFFFFF).withValues(alpha: 0.16),
+            ),
+          ),
+          padding: const EdgeInsets.all(16),
+          child: child,
+        ),
       ),
-      padding: const EdgeInsets.all(16),
-      child: child,
     );
   }
 
@@ -389,103 +406,6 @@ class _GateHomePageState extends State<GateHomePage> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        _card(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'KÊNH KẾT NỐI',
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF8B9BB8)),
-              ),
-              const SizedBox(height: 8),
-              _connectionIndicator(),
-              const SizedBox(height: 8),
-              SegmentedButton<TransportMode>(
-                segments: const [
-                  ButtonSegment(
-                      value: TransportMode.ble,
-                      label: Text('BLE (Gần)'),
-                      icon: Icon(Icons.bluetooth)),
-                  ButtonSegment(
-                      value: TransportMode.wifiLan,
-                      label: Text('Wi-Fi LAN'),
-                      icon: Icon(Icons.wifi)),
-                  ButtonSegment(
-                      value: TransportMode.mqtt,
-                      label: Text('MQTT (Xa)'),
-                      icon: Icon(Icons.cloud)),
-                ],
-                selected: {_gate.mode},
-                onSelectionChanged: (s) => _gate.setMode(s.first),
-              ),
-              const SizedBox(height: 12),
-              if (_gate.mode == TransportMode.ble)
-                (!_gate.isBleConnected
-                    ? FilledButton.icon(
-                        onPressed:
-                            (_gate.isBleScanning || _gate.isBleConnecting)
-                                ? null
-                                : () => _gate.connectBle(),
-                        icon: const Icon(Icons.bluetooth_searching),
-                        label: Text(_gate.isBleScanning
-                            ? 'Đang quét BLE...'
-                            : (_gate.isBleConnecting
-                                ? 'Đang kết nối...'
-                                : 'Kết nối BLE tại cổng')),
-                      )
-                    : OutlinedButton.icon(
-                        onPressed: () => _gate.disconnectBle(),
-                        icon: const Icon(Icons.bluetooth_disabled),
-                        label: const Text('Ngắt kết nối BLE'),
-                      )),
-              if (_gate.mode == TransportMode.wifiLan)
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _lanHostCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'IP hoặc mDNS (vd: esp32-gate.local)',
-                          filled: true,
-                          fillColor: Color(0xFF0D1524),
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (v) => _gate.saveLanHost(v),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: () async {
-                        await _gate.saveLanHost(_lanHostCtrl.text);
-                        await _gate.refreshLanStatus();
-                      },
-                      child: const Text('Kiểm tra'),
-                    ),
-                  ],
-                ),
-              if (_gate.mode == TransportMode.mqtt)
-                (!_gate.isMqttConnected
-                    ? FilledButton.icon(
-                        onPressed: _gate.isMqttConnecting
-                            ? null
-                            : () => _gate.connectMqtt(),
-                        icon: const Icon(Icons.cloud_done),
-                        label: Text(_gate.isMqttConnecting
-                            ? 'Đang kết nối MQTT...'
-                            : 'Kết nối MQTT Broker (Mở từ xa)'),
-                      )
-                    : OutlinedButton.icon(
-                        onPressed: () => _gate.disconnectMqtt(),
-                        icon: const Icon(Icons.cloud_off),
-                        label: const Text('Ngắt MQTT'),
-                      )),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
         _card(
           Column(
             children: [
@@ -648,6 +568,100 @@ class _GateHomePageState extends State<GateHomePage> {
                   ),
                 ),
               ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildConnectionTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'KÊNH KẾT NỐI',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF8B9BB8)),
+              ),
+              const SizedBox(height: 8),
+              _connectionIndicator(),
+              const SizedBox(height: 12),
+              SegmentedButton<TransportMode>(
+                segments: const [
+                  ButtonSegment(
+                      value: TransportMode.ble,
+                      label: Text('BLE'),
+                      icon: Icon(Icons.bluetooth)),
+                  ButtonSegment(
+                      value: TransportMode.wifiLan,
+                      label: Text('Wi-Fi'),
+                      icon: Icon(Icons.wifi)),
+                  ButtonSegment(
+                      value: TransportMode.mqtt,
+                      label: Text('MQTT'),
+                      icon: Icon(Icons.cloud)),
+                ],
+                selected: {_gate.mode},
+                onSelectionChanged: (s) => _gate.setMode(s.first),
+              ),
+              const SizedBox(height: 12),
+              if (_gate.mode == TransportMode.ble)
+                (!_gate.isBleConnected
+                    ? FilledButton.icon(
+                        onPressed:
+                            (_gate.isBleScanning || _gate.isBleConnecting)
+                                ? null
+                                : () => _gate.connectBle(),
+                        icon: const Icon(Icons.bluetooth_searching),
+                        label: Text(_gate.isBleScanning
+                            ? 'Đang quét BLE...'
+                            : 'Kết nối BLE'),
+                      )
+                    : OutlinedButton.icon(
+                        onPressed: () => _gate.disconnectBle(),
+                        icon: const Icon(Icons.bluetooth_disabled),
+                        label: const Text('Ngắt kết nối BLE'),
+                      )),
+              if (_gate.mode == TransportMode.wifiLan) ...[
+                TextField(
+                  controller: _lanHostCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'IP hoặc mDNS',
+                    filled: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (v) => _gate.saveLanHost(v),
+                ),
+                const SizedBox(height: 8),
+                FilledButton(
+                  onPressed: () async {
+                    await _gate.saveLanHost(_lanHostCtrl.text);
+                    await _gate.refreshLanStatus();
+                  },
+                  child: const Text('Kiểm tra kết nối Wi-Fi'),
+                ),
+              ],
+              if (_gate.mode == TransportMode.mqtt)
+                (!_gate.isMqttConnected
+                    ? FilledButton.icon(
+                        onPressed: _gate.isMqttConnecting
+                            ? null
+                            : () => _gate.connectMqtt(),
+                        icon: const Icon(Icons.cloud_done),
+                        label: const Text('Kết nối MQTT'),
+                      )
+                    : OutlinedButton.icon(
+                        onPressed: () => _gate.disconnectMqtt(),
+                        icon: const Icon(Icons.cloud_off),
+                        label: const Text('Ngắt MQTT'),
+                      )),
             ],
           ),
         ),
@@ -970,21 +984,50 @@ class _GateHomePageState extends State<GateHomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
         title: const Text('ESP32 Gate Smartlock'),
-        backgroundColor: const Color(0xFF0B111E),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
       ),
-      body: SafeArea(
-        child: _tabIndex == 0 ? _buildControlTab() : _buildSettingsTab(),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF102445),
+              Color(0xFF090D18),
+              Color(0xFF17152F),
+            ],
+          ),
+        ),
+        child: SafeArea(
+          child: switch (_tabIndex) {
+            0 => _buildControlTab(),
+            1 => _buildConnectionTab(),
+            _ => _buildSettingsTab(),
+          },
+        ),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.door_sliding), label: 'Điều khiển'),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Cài đặt'),
-        ],
+      bottomNavigationBar: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: NavigationBar(
+            backgroundColor: const Color(0xFF0B111E).withValues(alpha: 0.72),
+            indicatorColor: const Color(0xFF60A5FA).withValues(alpha: 0.22),
+            selectedIndex: _tabIndex,
+            onDestinationSelected: (i) => setState(() => _tabIndex = i),
+            destinations: const [
+              NavigationDestination(
+                  icon: Icon(Icons.door_sliding), label: 'Điều khiển'),
+              NavigationDestination(
+                  icon: Icon(Icons.swap_horiz), label: 'Kết nối'),
+              NavigationDestination(
+                  icon: Icon(Icons.settings), label: 'Cài đặt'),
+            ],
+          ),
+        ),
       ),
     );
   }

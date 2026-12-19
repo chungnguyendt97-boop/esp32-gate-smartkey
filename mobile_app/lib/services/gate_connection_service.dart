@@ -167,7 +167,7 @@ class GateConnectionService extends ChangeNotifier {
       case TransportMode.ble:
         return _bleConnected;
       case TransportMode.wifiLan:
-        return _lanHost.trim().isNotEmpty;
+        return _lanConnected;
       case TransportMode.mqtt:
         return _mqttConnected;
     }
